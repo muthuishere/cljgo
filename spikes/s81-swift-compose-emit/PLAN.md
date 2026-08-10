@@ -32,6 +32,64 @@ compilers, linters, and reconcilers accept as first-class**.
 Concretely: does emitted UI stay `AnyView`-free and Compose-skippable as trees
 get large, and does emit cost grow linearly in node count?
 
+## The DSL contract: handlers are DATA, not closures
+
+Owner direction (2026-08-10): the DSL must express SwiftUI and Compose
+*properly, including event handlers*, with handler bodies executing in the
+native core.
+
+The load-bearing form of that is: **`:on-click` takes an event vector, never a
+closure.**
+
+```clojure
+[:button {:on-click [:todo/save id]} "Save"]
+```
+```swift
+Button("Save") { store.dispatch(.todoSave(id)) }        // emitted
+```
+```kotlin
+Button(onClick = { store.dispatch(TodoSave(id)) }) { Text("Save") }
+```
+
+Why this is not a style preference: if handlers were closures, the emitter
+would have to render arbitrary Clojure expressions into Swift and Kotlin —
+i.e. emit the whole language into both backends, implementing every semantic
+three times. That is exactly the fork this architecture exists to avoid, and
+it voids the "UI backend touches ~25 widget forms, not the 47-arm switch"
+affordability argument. With handlers as data the emitter never renders a
+handler *body*, only a constructor call.
+
+It also keeps the native boundary **narrow and stateless** — dispatch in,
+state out — the shape every surviving shared-core project converged on
+(libsignal, TDLib), and the opposite of the shared-application-logic shape
+Dropbox abandoned.
+
+Unidirectional loop:
+
+```
+Clojure DSL ──emit──► SwiftUI views ──dispatch(event)──┐
+            ──emit──► Compose composables ─────────────┤
+                                                       ▼
+                            C++ core: handlers + app state (Clojure)
+                                                       │
+                        @Observable Store / StateFlow ◄─┘
+```
+
+Three DSL questions this spike must answer with evidence, not taste:
+
+1. **High-frequency events.** A tap crossing the FFI is free; `TextField` per
+   keystroke and scroll/drag at 60 fps are per-event round-trips. Measured
+   below.
+2. **Local ephemeral UI state** — focus, in-flight text, animation progress —
+   must NOT round-trip to the core. The DSL needs an explicit native-local
+   state form.
+3. **Two-way bindings.** SwiftUI `TextField($text)` and Compose
+   `value`/`onValueChange` do not fit one-way dispatch cleanly. Decide the
+   form; do not improvise it.
+
+The precedence principle applies to the DSL itself: event keywords and
+modifier names may not shadow or redefine anything in `clojure.core`.
+
 ## What it must measure
 
 One screen set — **list + detail + a form** — from ONE Clojure DSL source, to
@@ -48,6 +106,12 @@ One data point is an anecdote; state the growth (linear / superlinear / flat).
 | 4 | Recomposition / redraw | Scroll the 10k list: frame times + skipped-frame count, vs hand-written control |
 | 5 | Binary size + cold start | vs an equivalent hand-written app (control), and vs the known **7.1 MB** Go AOT floor |
 | 6 | **The eject test** | Delete cljgo; hand-edit one screen in Xcode and Android Studio; ship to a device. **Timed.** |
+| 7 | **Dispatch cost across the boundary** | ns and **B/op, allocs/op** per event at **1 / 60 / 600 / 6000 events per second** — tap, per-keystroke `TextField`, and 60 fps scroll. Both platforms. State where it stops being free. |
+
+Measurement 7 is the one that decides the DSL's handler form. A tap is free at
+any design; per-keystroke text and 60 fps scroll are where a
+dispatch-everything model either holds or forces a native-local state escape
+hatch. Measure before deciding, per spike doctrine.
 
 Measurement 4 exists because **Clojure persistent collections are not
 `@Stable` to Compose** — if props reduce to non-stable types every frame
@@ -70,6 +134,10 @@ recomposes, and that would be invisible to 1–3.
 4. The 10k list drops frames the hand-written control does not.
 5. An experienced iOS developer, shown generated vs hand-written side by side,
    picks the generated one as *"wouldn't ship this."*
+6. **Per-keystroke or 60 fps dispatch cannot hold frame budget on either
+   platform even with a native-local state escape hatch.** That would mean the
+   handlers-as-data contract cannot express real input, and the DSL design
+   collapses back to emitting closures — which is the unaffordable fork.
 
 Condition 5 is not softer than the others. The entire narrative is *"cljgo
 writes the Swift and the Kotlin — and then it's yours"*; source a native dev
