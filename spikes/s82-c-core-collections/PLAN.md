@@ -13,6 +13,41 @@ them was deliberate: each half must be falsifiable alone.
 
 If s82 fails, s81's result is irrelevant. Run s82 first.
 
+## Language and toolchain — settled, with the reasoning (owner, 2026-08-10)
+
+**Plain C, compiled by clang directly. No third-party toolchain.**
+
+The Android NDK and Xcode are *both clang* — one language, one compiler family,
+two sysroots. Verified on this machine: Apple clang 21.0.0 (`clang-2100.1.1.101`)
+for iOS; NDK `29.0.14206865` for Android (installed 2026-08-10; it was absent).
+
+A consequence worth naming: **NDK r28+ defaults to 16 KB page alignment**, so
+Android's shipping blocker (Play cutoff 2027-02-01) is handled by using the
+platform's own toolchain. Two of Zig's three disqualifiers were self-inflicted
+by *not* using the NDK.
+
+**Nim was seriously considered and rejected on control, not merit.** Its ORC
+(refcount + deterministic cycle collector) has no stop-the-world pause, which
+directly answers fail condition 1 below, and it is MIT and compiles to C. But
+a language owns your build chain — its cadence, its stdlib assumptions, its
+opinion about the whole program — whereas **Boehm is one `.a` you link**.
+Given that Dropbox's shared-core died of maintaining custom frameworks rather
+than of performance, control is the right thing to optimise for.
+**Reopen Nim only if s82 measures Boehm's pauses dropping frames.**
+
+**Licences verified from the actual files, not metadata:** BDWGC MIT-style ·
+SQLite public domain · Nim MIT · immer BSL-1.0 · Janet MIT · Ferret BSD-2. No
+copyleft exposure. (ECL/Guile are LGPL — already rejected; LGPL + static
+linking on iOS is genuinely awkward.) Note cljgo already ships **EPL-1.0** in
+`pkg/lang` from Glojure, so weak copyleft is already in the tree and accepted.
+
+**Adapting prior art follows the repo's existing convention.** `pkg/lang` is a
+hard-fork of Glojure with EPL headers preserved and every deviation logged in
+`PROVENANCE.md`. Same discipline here: adapt **ClojureC**'s architecture and
+its `setjmp`/`longjmp` exception model, read **Ferret**'s emitted refcount
+runtime as a size floor, keep the headers, log the surgery. Control comes from
+owning the code, not from writing every line from nothing.
+
 ## The question
 
 Not "can a persistent map be written in C" — it can. The open questions are
