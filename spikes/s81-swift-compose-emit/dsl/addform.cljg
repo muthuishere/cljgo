@@ -1,0 +1,20 @@
+(ns app.addform)
+
+(defevent :form/title-changed [db {:keys [text]}] (assoc db :title text))
+(defevent :form/notes-changed [db {:keys [text]}] (assoc db :notes text))
+(defevent :form/submitted [db _]
+  (-> db (update :items conj {:title (:title db) :notes (:notes db)})
+         (assoc :title "" :notes "")))
+
+(defui add-form
+  {:props {:title :string, :notes :string}}
+  [:vstack {:modifiers [[:padding 16]]}
+   [:text-field {:value title
+                 :on-change [:form/title-changed]
+                 :placeholder "Title"}]
+   [:text-field {:value notes
+                 :on-change [:form/notes-changed]
+                 :placeholder "Notes"}]
+   [:button {:on-tap [:form/submitted]
+             :enabled? (not (empty? title))}
+    "Add"]])

@@ -10,11 +10,7 @@ struct TaskRow: View {
 
     var body: some View {
         HStack {
-            if done {
-                Image(systemName: "checkmark.circle.fill")
-            } else {
-                Image(systemName: "circle")
-            }
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
             Spacer()
             Text(title)
                 .frame(maxWidth: .infinity)

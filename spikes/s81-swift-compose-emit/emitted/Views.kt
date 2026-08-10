@@ -35,11 +35,7 @@ fun TaskRow(
     dispatch: (Event) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { dispatch(Event.TaskToggled(id = id)) }) {
-        if (done) {
-            Icon(Icons.Filled.CheckCircle, contentDescription = null)
-        } else {
-            Icon(Icons.Outlined.Circle, contentDescription = null)
-        }
+        Icon(if (done) Icons.Filled.CheckCircle else Icons.Outlined.Circle, contentDescription = null)
         Spacer(Modifier.padding(4.dp))
         Text(text = title, modifier = Modifier.weight(1f))
     }

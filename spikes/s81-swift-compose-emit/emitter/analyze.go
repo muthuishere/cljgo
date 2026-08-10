@@ -41,6 +41,12 @@ func Analyze(src string) (*Program, []diag) {
 			if s, ok := nth(l, 1).(*lang.Symbol); ok {
 				p.NS = s.Name()
 			}
+		case headIs(l, "defnative"):
+			n, d := analyzeNative(l)
+			ds = append(ds, d...)
+			if n != nil {
+				p.Natives = append(p.Natives, n)
+			}
 		case headIs(l, "defui"):
 			v, d := analyzeView(p, l)
 			ds = append(ds, d...)
@@ -53,6 +59,50 @@ func Analyze(src string) (*Program, []diag) {
 		ds = append(ds, diag{0, "no defui forms found"})
 	}
 	return p, ds
+}
+
+func analyzeNative(l *lang.List) (*Native, []diag) {
+	name, ok := nth(l, 1).(*lang.Symbol)
+	if !ok {
+		return nil, []diag{{lineOf(l), "defnative: expected a name symbol"}}
+	}
+	n := &Native{Name: name.Name(), Line: lineOf(l)}
+	opts, _ := nth(l, 2).(lang.IPersistentMap)
+	if opts == nil {
+		return nil, []diag{{n.Line, "defnative " + n.Name + ": needs {:props .. :ios \"..\" :android \"..\"}"}}
+	}
+	n.IOS, _ = opts.ValAt(lang.NewKeyword("ios")).(string)
+	n.Android, _ = opts.ValAt(lang.NewKeyword("android")).(string)
+	var ds []diag
+	if n.IOS == "" || n.Android == "" {
+		// Both sides are required. A native component that exists on only one
+		// platform is a hole the DSL would hide until an Android build failed.
+		ds = append(ds, diag{n.Line, "defnative " + n.Name + ": both :ios and :android names are required"})
+	}
+	if props, ok := opts.ValAt(lang.NewKeyword("props")).(lang.IPersistentMap); ok {
+		for s := seqOf(props); s != nil; s = s.Next() {
+			e, ok := s.First().(*lang.MapEntry)
+			if !ok {
+				continue
+			}
+			k, _ := e.Key().(lang.Keyword)
+			pr := Prop{Name: kwName(k)}
+			switch t := e.Val().(type) {
+			case lang.Keyword:
+				pr.Type = kwName(t)
+			case *lang.Vector:
+				if t.Count() == 2 {
+					pr.Type = "vec-of"
+					if el, ok := t.Nth(1).(lang.Keyword); ok {
+						pr.Elem = kwName(el)
+					}
+				}
+			}
+			n.Props = append(n.Props, pr)
+		}
+	}
+	sortProps(n.Props)
+	return n, ds
 }
 
 func analyzeView(p *Program, l *lang.List) (*View, []diag) {
@@ -378,6 +428,12 @@ func analyzeExpr(form any, sc scopeCtx) (Expr, []diag) {
 		h, _ := f.First().(*lang.Symbol)
 		if h == nil {
 			return nil, []diag{{lineOf(f), "expected a function call"}}
+		}
+		if h.Name() == "if" { // value-position if — see EIf
+			c, d1 := analyzeExpr(nth(f, 1), sc)
+			t, d2 := analyzeExpr(nth(f, 2), sc)
+			e, d3 := analyzeExpr(nth(f, 3), sc)
+			return EIf{Cond: c, Then: t, Else: e}, cat(d1, d2, d3)
 		}
 		arity, allowed := allowedCalls[h.Name()]
 		if !allowed {

@@ -112,7 +112,11 @@ func emitSwiftElem(b *strings.Builder, e *Elem, d int) {
 			sortStrings(args)
 		}
 		args = append(args, "store: store")
-		fmt.Fprintf(b, "%s%s(%s)\n", ind(d), pascal(raw), strings.Join(args, ", "))
+		target := pascal(raw)
+		if nv := nativesByName[raw]; nv != nil {
+			target = nv.IOS // the hand-written Swift type
+		}
+		fmt.Fprintf(b, "%s%s(%s)\n", ind(d), target, strings.Join(args, ", "))
 		return
 	}
 
@@ -159,13 +163,10 @@ func swiftWidget(e *Elem) (string, string, bool) {
 		}
 		return "Text(\"\")", "", true
 	case "icon":
-		n := "circle"
 		if v, ok := e.Props["name"]; ok {
-			if m, ok := icons[exprLiteral(v)]; ok {
-				n = m.ios
-			}
+			return "Image(systemName: " + swiftIcon(v) + ")", "", true
 		}
-		return fmt.Sprintf("Image(systemName: %q)", n), "", true
+		return "Image(systemName: \"circle\")", "", true
 	case "spacer":
 		return "Spacer()", "", true
 	case "divider":
@@ -275,6 +276,8 @@ func swiftExpr(e Expr) string {
 		return fmt.Sprintf("%q", t.V)
 	case EField:
 		return swiftExpr(t.Recv) + "." + camel(t.Field)
+	case EIf:
+		return swiftExpr(t.Cond) + " ? " + swiftExpr(t.Then) + " : " + swiftExpr(t.Else)
 	case ECall:
 		switch t.Fn {
 		case "not":
@@ -300,4 +303,19 @@ func exprLiteral(e Expr) string {
 		return t.V
 	}
 	return ""
+}
+
+// swiftIcon resolves icon keywords to SF Symbol names, threading through a
+// value-position if so a toggle stays ONE Image.
+func swiftIcon(e Expr) string {
+	switch t := e.(type) {
+	case EKw:
+		if m, ok := icons[t.V]; ok {
+			return fmt.Sprintf("%q", m.ios)
+		}
+		return fmt.Sprintf("%q", t.V)
+	case EIf:
+		return swiftExpr(t.Cond) + " ? " + swiftIcon(t.Then) + " : " + swiftIcon(t.Else)
+	}
+	return swiftExpr(e)
 }

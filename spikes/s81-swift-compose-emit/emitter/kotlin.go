@@ -156,7 +156,11 @@ func emitKtElem(b *strings.Builder, e *Elem, d int) {
 			sortStrings(args)
 		}
 		args = append(args, "dispatch = dispatch")
-		fmt.Fprintf(b, "%s%s(%s)\n", ind(d), pascal(raw), strings.Join(args, ", "))
+		target := pascal(raw)
+		if nv := nativesByName[raw]; nv != nil {
+			target = nv.Android // the hand-written @Composable
+		}
+		fmt.Fprintf(b, "%s%s(%s)\n", ind(d), target, strings.Join(args, ", "))
 		return
 	}
 
@@ -198,9 +202,7 @@ func emitKtElem(b *strings.Builder, e *Elem, d int) {
 	case "icon":
 		icon := "Icons.Outlined.Circle"
 		if x, ok := e.Props["name"]; ok {
-			if m, ok := icons[exprLiteral(x)]; ok {
-				icon = m.android
-			}
+			icon = ktIcon(x)
 		}
 		fmt.Fprintf(b, "%sIcon(%s, contentDescription = null%s)\n", ind(d), icon, ktModArg(e))
 	case "spacer":
@@ -328,6 +330,8 @@ func ktExpr(e Expr) string {
 		return fmt.Sprintf("%q", t.V)
 	case EField:
 		return ktExpr(t.Recv) + "." + camel(t.Field)
+	case EIf:
+		return "if (" + ktExpr(t.Cond) + ") " + ktExpr(t.Then) + " else " + ktExpr(t.Else)
 	case ECall:
 		switch t.Fn {
 		case "not":
@@ -343,4 +347,17 @@ func ktExpr(e Expr) string {
 		}
 	}
 	return "/* ? */"
+}
+
+func ktIcon(e Expr) string {
+	switch t := e.(type) {
+	case EKw:
+		if m, ok := icons[t.V]; ok {
+			return m.android
+		}
+		return "Icons.Outlined.Circle"
+	case EIf:
+		return "if (" + ktExpr(t.Cond) + ") " + ktIcon(t.Then) + " else " + ktIcon(t.Else)
+	}
+	return "Icons.Outlined.Circle"
 }

@@ -24,6 +24,14 @@ type ECall struct {                    // a whitelisted pure predicate
 	Fn   string
 	Args []Expr
 }
+// EIf is `if` in VALUE position: (if done :check-circle-fill :circle).
+// This is preferred over a view-level if wherever it applies. A view-level
+// branch produces two structurally DIFFERENT nodes, so both frameworks tear
+// down and rebuild on switch — no transition is possible and Compose loses the
+// slot. A value-level branch keeps ONE node whose property changes, which is
+// the shape symbolEffect(.replace) / animateContentSize need to morph.
+type EIf struct{ Cond, Then, Else Expr }
+
 type EField struct { // (:id t) / (get t :id) — keyword access on a binding
 	Recv  Expr
 	Field string
@@ -36,6 +44,7 @@ func (EBool) isExpr()  {}
 func (EKw) isExpr()    {}
 func (ECall) isExpr()  {}
 func (EField) isExpr() {}
+func (EIf) isExpr()    {}
 
 // callable predicates. Closed on purpose: an open set would mean emitting
 // arbitrary Clojure into Swift and Kotlin, which is the unaffordable fork.
@@ -118,9 +127,23 @@ type View struct {
 }
 
 type Program struct {
-	NS     string
-	Views  []*View
-	Events []string // declared defevent ids, for validating :on-tap targets
+	NS      string
+	Views   []*View
+	Natives []*Native
+	Events  []string // declared defevent ids, for validating :on-tap targets
+}
+
+// Native is an IMPORTED hand-written component. This is the primary extension
+// point, not an escape hatch: the built-in vocabulary is closed on purpose, so
+// anything outside it (canvas, charts, camera, maps, Lottie) arrives as a real
+// SwiftUI View and a real @Composable that a human wrote once per platform.
+// The DSL knows only its NAME and its PROP TYPES.
+type Native struct {
+	Name    string
+	Props   []Prop
+	IOS     string // Swift type name
+	Android string // Kotlin composable name
+	Line    int
 }
 
 // ------------------------------------------------------------------ vocabulary
@@ -171,11 +194,16 @@ var icons = map[string]struct{ ios, android string }{
 // `[task-row t]` must become TaskRow(done: t.done, id: t.id, title: t.title),
 // not an untyped pass-through — the boundary is statically typed on both sides.
 var viewsByName map[string]*View
+var nativesByName map[string]*Native
 
 func indexViews(p *Program) {
 	viewsByName = map[string]*View{}
 	for _, v := range p.Views {
 		viewsByName[v.Name] = v
+	}
+	nativesByName = map[string]*Native{}
+	for _, n := range p.Natives {
+		nativesByName[n.Name] = n
 	}
 }
 

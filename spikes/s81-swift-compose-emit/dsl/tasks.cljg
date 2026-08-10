@@ -34,10 +34,9 @@
   [:hstack {:on-tap [:task/toggled {:id id}]
             :modifiers [[:fill-max-width]
                         [:padding {:h 16 :v 8}]]}
-   ;; lowers to a literal if/else INSIDE the builder — no AnyView is reachable
-   (if done
-     [:icon {:name :check-circle-fill}]
-     [:icon {:name :circle}])
+   ;; value-position if: ONE Icon whose name changes, not two structurally
+   ;; different nodes — the only shape that can morph rather than pop
+   [:icon {:name (if done :check-circle-fill :circle)}]
    [:spacer]
    [:text {:value title :modifiers [[:weight 1]]}]])
 
