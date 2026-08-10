@@ -159,6 +159,65 @@ These come from the research and exist to keep measurement 2 at zero:
 - Modifiers come from a fixed **ordered** table (Compose modifier order is
   semantic).
 
+## Emitter constraint: a STABLE SIGNATURE SET (dev-loop research, 2026-08-10)
+
+Both platforms' fast reload paths patch **function bodies only** — Xcode
+Previews via `@_dynamicReplacement`, Android Studio Live Edit via composable
+bodies. Any **new or changed declaration** drops to a full rebuild. (JetBrains'
+sub-second Compose Hot Reload 1.0 is **JVM/desktop only, not Android**.)
+
+Therefore the emitter must produce **one `View` struct / one `@Composable fun`
+per Clojure view var, with fixed names and signatures — only bodies change**
+between regenerations. Editing a view then stays on the fast path; adding a
+view costs a rebuild. This is a deliberate design constraint, not an
+optimisation, and it is the single question separating a ~1 s loop from a
+~10 s one.
+
+Measured floors, this machine (Xcode 26.6, kotlinc 2.4.0) — compile of the
+generated file is **not** the iOS bottleneck and **is** the Android one:
+
+| Input | `swiftc -c` | `kotlinc` |
+|---|---|---|
+| 1 view | 0.17 s | 1.8 s |
+| 120 views | **0.25 s** (flat) | **1.65 s** (flat) |
+
+Kotlin's ~1.7 s is fixed compiler startup, independent of code volume — and it
+independently reproduces Cash App's Zipline floor (hot reload optimised
+15–20 s → 2.7 s, residual = Kotlin compile 1.8 s + QuickJS 360 ms + network
+110 ms). Treat it as a hard floor, not a tuning target.
+
+Competitive baseline: **Skip has no hot reload at all** — normal
+edit-build-run, Android APK assembly 60–79 s.
+
+### What the REPL story actually is
+
+Because handlers are **data** and state lives in the core, a dev-build socket
+REPL redefines handler logic and dispatches events through the existing
+`@Observable`/`StateFlow` seam **without regenerating any Swift or Kotlin**:
+
+| Change | Live? |
+|---|---|
+| Handler logic, state transforms, pure fns | ✅ true REPL, instant |
+| Inspecting/mutating live app state | ✅ — Liepmann's missing 20% is *interrogation*, and this is it |
+| Dispatching events, replaying history | ✅ |
+| View structure (new widget, changed tree) | ❌ regenerate + rebuild |
+
+Divergence: this is **not a new second path** — cljgo already runs a tree-walk
+evaluator REPL against AOT-emitted Go, with `pkg/coreaot/imports_test.go`
+proving zero evaluator links into a binary. Reusing that same evaluator costs
+a **third conformance leg**, not new semantics. iOS permits bundled
+interpreters (PLA §3.3.2); only *downloaded* code is banned, and JIT is
+separately impossible (`MAP_JIT` needs an entitlement only JavaScriptCore
+gets). Tree-walk is fine.
+
+**Framing, to be held to:** *"The UI reloads in about two seconds. The program
+never stops running."* Never "REPL-driven SwiftUI."
+
+**Do not claim** that view-structure edits are rarer than logic edits — no
+study measures it. What is citable is that re-frame's `reg-event-db` is
+idempotent-by-key explicitly to enable hot-reloading, and Elm replays event
+history through a new `update`. It is a design bet, not a measurement.
+
 ## v1 widget vocabulary — closed, ~25 forms
 
 VStack / HStack / ZStack, Text, Button, Image, TextField, Toggle, ScrollView,
