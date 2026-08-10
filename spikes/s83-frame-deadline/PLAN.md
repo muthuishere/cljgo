@@ -1,6 +1,40 @@
 # s83 — does the composed thing hold a frame deadline on real silicon?
 
-**Status: OPEN — BLOCKED on hardware.** Plan only. Written 2026-08-10.
+**Status: DEFERRED (owner, 2026-08-10).** Not now. Plan retained so the design
+is not re-derived later. Written 2026-08-10.
+
+**The deferred shape, per the owner:** measure *later*, from **real shipping
+artifacts** (a working `.apk` and `.app`/`.ipa`), using **native benchmark
+tools**, across **five arms**:
+
+| # | Arm | Status today |
+|---|---|---|
+| 1 | React Native | not built |
+| 2 | Flutter | not built |
+| 3 | **original Kotlin** (hand-written Compose) | ✅ **exists** — `../s81-swift-compose-emit/control/android`, builds + runs |
+| 4 | **original Swift** (hand-written SwiftUI) | ✅ **exists** — `../s81-swift-compose-emit/control/ios`, builds + runs |
+| 5 | cljgo | pending the emitter (s81) |
+
+Arms 3 and 4 were built as s81's measurement controls and carry over unchanged.
+
+**This is a COMPETITIVE claim, so it inherits the repo's competitive-claims
+discipline** (CLAUDE.md, owner 2026-07-25) — and that discipline is what will
+decide whether the numbers are publishable:
+
+- Verify against **actual measured binaries**, never READMEs, never memory.
+- Competitor arms must be **rebuildable and version-pinned**, the way
+  `benchmark/.build/aotcmp/` already handles Glojure and let-go. An RN or
+  Flutter arm that cannot be rebuilt is a number that rots.
+- **One corpus per table**; each table carries its own date and versions.
+- **Never diff a timing across two sessions** — quote within-table ratios.
+- Nothing published without naming what the measurement excludes.
+
+Deferring costs nothing structural: **s81 and s82 never depended on this**, and
+the hardware question below is now also deferred.
+
+---
+
+*Original plan follows, retained for when this is picked up.*
 Research: `docs/mobile-beautiful-ui-research-2026-08.md`.
 Siblings: `../s81-swift-compose-emit/` (emitter, compile-time) ·
 `../s82-c-core-collections/` (C core under Boehm).
