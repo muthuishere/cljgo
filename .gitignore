@@ -50,3 +50,4 @@ spikes/s81-swift-compose-emit/control/android/.gradle/
 spikes/s81-swift-compose-emit/control/android/build/
 spikes/s81-swift-compose-emit/control/android/app/build/
 spikes/s81-swift-compose-emit/control/android/local.properties
+spikes/s81-swift-compose-emit/control/ios/.build/

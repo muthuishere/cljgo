@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "dev.cljgo.s81"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.cljgo.s81"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
         // s81 scaling knob: rows for the 100 / 1k / 10k measurements
