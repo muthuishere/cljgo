@@ -12,7 +12,7 @@ apply).
 | Piece | State |
 |---|---|
 | **s82 — C core under BDWGC** | ✅ **measured, viable.** No fail condition tripped |
-| **s81 — the emitter** | ✅ **works.** Emitted UI compiles on both platforms, gate green |
+| **s81 — the emitter** | ✅ **works.** Emitted UI compiles on both platforms; gate green at **7 assertions** (skippability now measured) |
 | **s83 — five-arm benchmark** | ⏸ deferred (owner) — later, from real `.apk`/`.app` |
 | DSL surface (theme/classes/chrome/responsive) | 📋 specified in `spikes/s81-swift-compose-emit/SPEC.md`, not built |
 | ADR 0123 | 📋 reserved, unwritten |
@@ -57,7 +57,7 @@ flat across a 1000× input change means you are measuring something else.**
 
 ## Verified — s81 (emitter)
 
-`./spikes/s81-swift-compose-emit/verify.sh` — six assertions, all passing:
+`./spikes/s81-swift-compose-emit/verify.sh` — seven assertions, all passing:
 
 1. Emitter validates and emits
 2. **`AnyView` usage = 0**
@@ -65,6 +65,8 @@ flat across a 1000× input change means you are measuring something else.**
 4. Every `ForEach` has `id:`, every `items()` has `key =`
 5. `swiftc -swift-version 6 -strict-concurrency=complete`
 6. `gradle :emitted:assembleDebug`
+7. **Every emitted `@Composable` is `skippable`** — the Compose compiler's own
+   per-function report, 3/3
 
 And it **says no**: 7 distinct rejections with real line numbers; nothing is
 emitted when validation fails.
@@ -84,6 +86,14 @@ with no flags. Two of Zig's three disqualifiers came from *not* using the NDK.
 ⚠️ **`sdkmanager` returned exit code 0 three times while installing nothing.**
 Any CI provisioning must assert on the artifact, not the exit code.
 
+⚠️ **`verify.sh` needs an unsandboxed shell.** The Gradle daemon starts fine
+inside a sandbox but cannot be reconnected to, and the failure surfaces as
+`Could not connect to the Gradle daemon` — reads like a build break, is not one.
+
+⚠️ **The Compose report is a compiler side effect, not a declared Gradle
+output**, so an `UP-TO-DATE` compile leaves the previous run's report on disk.
+Step 7 `clean`s first; a gate that can pass on stale data is not a gate.
+
 ## Not claimed
 
 - **No performance measured for the emitter.** No emit cost, no allocation, no
@@ -91,25 +101,26 @@ Any CI provisioning must assert on the artifact, not the exit code.
   says anything about growth yet.
 - **No device numbers anywhere.** s82 is host-only; Boehm is linked on host
   only. Running it on-device is the remaining unknown of consequence.
-- **Compose skippability is asserted structurally**, not via the compiler's
-  `reportsDestination`. That gate is owed and is what turns the strongest
-  quality claim from a proxy into a measurement.
+- **Skippability is measured, but recomposition is not.** All 3 emitted
+  composables are `restartable skippable` — yet `TaskList` clears the bar only
+  because **strong skipping** (default-on since Kotlin 2.0.20) falls back to
+  *instance equality* for its unstable `List<Task>` param. A freshly-allocated
+  list defeats the skip **at the call site**, which the emitter cannot see from
+  inside the function. Nothing counts real recompositions at runtime.
 - **No FFI boundary exists yet** — s81's props come from the hand-written
   control `Store`, not the C core.
 
 ## Next, in order
 
-1. **Compose `reportsDestination` gate** — fail the build if any emitted
-   `@Composable` is non-skippable. Small, and it upgrades a proxy to a measurement.
-2. **Scale s81 to 10/50/200/800 nodes**; report emit cost in ns/op **and B/op**.
-3. **Build the DSL surface** in `SPEC.md` order — `defstyle` + classes, then
+1. **Scale s81 to 10/50/200/800 nodes**; report emit cost in ns/op **and B/op**.
+2. **Build the DSL surface** in `SPEC.md` order — `defstyle` + classes, then
    `deftheme`, then `defapp`/`defscreen` chrome, then responsive. All are
    **surface changes**: they desugar into the existing `Mod` list before
    anything else runs, so the six passing assertions keep passing.
-4. **Wire emitted Swift into `build-sim.sh`** so generated UI is seen running,
+3. **Wire emitted Swift into `build-sim.sh`** so generated UI is seen running,
    not only compiling.
-5. **Link Boehm on-device** and re-measure GC pause + RSS.
-6. Then **ADR 0123**.
+4. **Link Boehm on-device** and re-measure GC pause + RSS.
+5. Then **ADR 0123**.
 
 ## Open — owner only
 
@@ -138,7 +149,7 @@ spikes/s81-swift-compose-emit/
   SPEC.md        the DSL specification
   PLAN.md        what the spike measures
   RESULTS.md     what it measured
-  verify.sh      the gate — six assertions
+  verify.sh      the gate — seven assertions
   dsl/           DSL sources
   emitter/       Go: reader → validate → two printers
   emitted/       generated Views.swift / Views.kt

@@ -2,7 +2,7 @@
 
 **Measured 2026-08-10**, macOS arm64. Swift 6.3.3 / iOS SDK 26.5, AGP 9.3.1 /
 Kotlin 2.4.0 / compose-bom 2025.09.00 / compileSdk 36 on JDK 17.
-Reproduce: `./verify.sh` (six assertions, all must pass).
+Reproduce: `./verify.sh` (seven assertions, all must pass).
 
 **Verdict: emission works and the output is first-class to both toolchains.**
 One Clojure source produces SwiftUI that compiles under Swift 6 strict
@@ -23,7 +23,7 @@ The emitter reads through **cljgo's production `pkg/reader`**, not a bespoke
 parser, so `^{:key ...}` metadata, keyword namespacing and number parsing
 behave exactly as they do everywhere else in the toolchain.
 
-## The gate — six assertions
+## The gate — seven assertions
 
 | # | Check | Result |
 |---|---|---|
@@ -33,10 +33,14 @@ behave exactly as they do everywhere else in the toolchain.
 | 4 | Every `ForEach` has `id:`; every `items()` has `key =` | PASS |
 | 5 | `swiftc -swift-version 6 -strict-concurrency=complete` | **PASS** |
 | 6 | `gradle :emitted:assembleDebug` | **PASS** |
+| 7 | **Every emitted `@Composable` is `skippable`** (Compose compiler report) | **PASS (3/3)** |
 
 Checks 3 and 4 are the "emitter beats hand-written code" claim made
 *checkable*: keyless lists and unstable signatures are not merely discouraged,
 they are **ungrammatical** — the emitter has no code path that produces them.
+
+Check 7 is what makes that claim a **measurement rather than a proxy**: it is
+the Compose compiler's own per-function verdict, not our grep.
 
 ## The validator says NO — seven distinct rejections
 
@@ -110,6 +114,57 @@ form's line** down into elements, and uses a symbol's own exact position where
 one exists. Every diagnostic above now names a real line — without changing the
 reader.
 
+### 6. Skippability is measured — and strong skipping makes it a weak bar
+
+Assertion 7 reads the Compose compiler's own report
+(`composeCompiler.reportsDestination`), which classifies each function:
+
+```
+restartable skippable fun dev.cljgo.s81.TaskRow(
+  stable done: Boolean · stable id: Long · stable title: String
+  stable dispatch: Function1<Event, Unit>
+)
+restartable skippable fun dev.cljgo.s81.DraftForm(...)
+restartable skippable fun dev.cljgo.s81.TaskList(
+  unused stable draft: String
+  tasks: List<Task>              ← no `stable` prefix
+  stable dispatch: Function1<Event, Unit>
+)
+```
+
+All 3/3 are `restartable skippable`. **But read `TaskList` carefully.**
+`List<Task>` is an interface, so it is *unstable*, and before Kotlin 2.0.20
+that alone would have made `TaskList` non-skippable. It passes only because
+**strong skipping is on by default** (confirmed in the emitted
+`emitted-module.json`: `"StrongSkipping": true`), which falls back to
+*instance equality* for unstable parameters. That is a real skip, but it means
+a freshly-allocated list defeats it **at the call site** — the emitter cannot
+see that from inside the function. So the gate prints the unstable parameters
+as a `NOTE` rather than hiding them behind a PASS.
+
+Three consequences worth carrying into the design:
+
+- **The gate must assert per named function, not on the module totals.**
+  `emitted-module.json` reports 7 skippable of 11 composables; the 4 missing
+  are composable *lambdas*, which are never `restartable skippable` by
+  construction. A count-based gate would fail permanently for a non-defect.
+- **`clean` before asserting.** The report is a compiler side effect, not a
+  declared Gradle output, so an `UP-TO-DATE` compile task leaves the previous
+  run's report on disk — a gate that can pass on stale data is not a gate.
+  Same class of trap as s82's flat-GC false alarm and the `sdkmanager` exit-0.
+- **StrongSkipping can no longer be turned off to test the gate.** The Gradle
+  DSL flag is deprecated in Kotlin 2.4.0 (*"will be removed with Kotlin
+  2.5.0"*) and the Kotlin DSL script compiles warnings as errors, so the
+  negative test had to be run by doctoring the report instead. It **does**
+  fail: stripping `skippable` from the `TaskList` line produces
+  `FAIL  TaskList is NOT skippable`. A gate that only ever says yes is not a
+  gate.
+
+The report also caught a real emitter defect for free: `unused stable draft`
+— `TaskList` declares a `draft` prop it never reads. Harmless today, but it is
+an over-wide signature, which is exactly what causes needless recomposition
+once the parent starts changing that value. Left unfixed; logged here.
+
 ## Excludes — name them or the numbers become false claims
 
 - **No performance measured here.** No emit-cost timings, no allocation, no
@@ -120,17 +175,14 @@ reader.
   yet, so nothing here says anything about growth.
 - No C core: props are supplied by the hand-written control `Store`. The FFI
   boundary does not exist yet.
-- Compose stability was **not** verified with the compiler's
-  `reportsDestination` — assertion 3/4 are structural proxies. That check is
-  still owed.
+- Compose skippability is now measured (assertion 7), but **skippability is
+  not the same as cheap recomposition** — see the strong-skipping caveat under
+  *Finding 6*. Nothing here measures actual recomposition counts at runtime.
 - iOS check is `-typecheck` against the simulator SDK, not a device build.
 
 ## Next
 
-1. Add the **Compose compiler `reportsDestination`** gate — fail the build if
-   any emitted `@Composable` is non-skippable. That converts the strongest
-   quality claim from a proxy into a measurement.
-2. Scale the DSL to 10 / 50 / 200 / 800 nodes and measure emit cost in
+1. Scale the DSL to 10 / 50 / 200 / 800 nodes and measure emit cost in
    **ns/op and B/op**, per spike doctrine.
-3. Wire `emitted/Views.swift` into the runnable simulator app (`build-sim.sh`)
+2. Wire `emitted/Views.swift` into the runnable simulator app (`build-sim.sh`)
    so the generated UI is seen running, not only compiling.

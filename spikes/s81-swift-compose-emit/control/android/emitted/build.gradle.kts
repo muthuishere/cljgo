@@ -6,6 +6,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The skippability gate. Without this the strongest quality claim about the
+// emitted Compose is a structural proxy (we grep for `key =`); with it the
+// Compose compiler itself reports, per function, whether recomposition can be
+// skipped. ../../verify.sh step 7 asserts on the file this writes.
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_reports")
+    metricsDestination = layout.buildDirectory.dir("compose_metrics")
+}
+
 android {
     namespace = "dev.cljgo.s81"
     compileSdk = 36
