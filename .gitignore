@@ -52,3 +52,6 @@ spikes/s81-swift-compose-emit/control/android/app/build/
 spikes/s81-swift-compose-emit/control/android/local.properties
 spikes/s81-swift-compose-emit/control/ios/.build/
 spikes/s82-c-core-collections/.build/
+spikes/s81-swift-compose-emit/control/android/emitted/src/main/java/dev/cljgo/s81/Store.kt
+spikes/s81-swift-compose-emit/control/android/emitted/src/main/java/dev/cljgo/s81/Views.kt
+spikes/s81-swift-compose-emit/control/android/emitted/build/

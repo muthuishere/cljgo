@@ -6,3 +6,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "s81control"
 include(":app")
+include(":emitted")

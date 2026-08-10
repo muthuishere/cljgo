@@ -1,15 +1,12 @@
-;; s81 — the DSL proposal, written as the source for the VERIFIED control app.
-;; Emitting this must reproduce control/ios/Sources/Views.swift and
-;; control/android/.../Views.kt, both of which already compile and run.
-;;
-;; Three forms: defui / defevent / defservice.
+;; s81 — the DSL, written as the source for the control app that already
+;; compiles and runs on both platforms. Emitting this must produce SwiftUI and
+;; Compose that compiles; that is the pass/fail test.
 
-(ns app.tasks
-  (:require [cljg.ui :as ui]))
+(ns app.tasks)
 
 ;; ---------------------------------------------------------------------------
-;; defevent — a handler. Runs in the native core, never in Swift/Kotlin.
-;; Pure (db, payload) -> db. This is what the socket REPL redefines live.
+;; defevent — handlers run in the C core, never in Swift/Kotlin. The emitter
+;; reads only the id here; the body is compiled for the core, not the UI.
 ;; ---------------------------------------------------------------------------
 
 (defevent :task/toggled [db {:keys [id]}]
@@ -27,37 +24,29 @@
           (assoc :draft "")))))
 
 ;; ---------------------------------------------------------------------------
-;; defui — ONE view var == one SwiftUI `View` struct + one @Composable fun,
-;; with a FIXED name and signature. Only bodies change between regenerations,
-;; which is what keeps Xcode Previews and Live Edit on their fast paths.
-;;
-;; Props are declared, not inferred: the boundary is statically typed, so the
-;; emitter can generate a Swift struct / Kotlin @Immutable data class.
+;; defui — ONE Swift `struct: View` and ONE @Composable each, fixed name and
+;; signature. Props are declared, which is what lets the emitter produce typed
+;; Swift structs and Kotlin @Immutable params (and so stay skippable).
 ;; ---------------------------------------------------------------------------
 
 (defui task-row
   {:props {:id :long, :title :string, :done :bool}}
-  [:hstack {:on-tap [:task/toggled {:id id}]          ; handler = DATA
-            :modifiers [[:fill-max-width]             ; ORDERED — Compose
-                        [:padding {:h 16 :v 8}]]}     ; modifier order is
-                                                      ; semantic
-   ;; `if` lowers to a literal if/else INSIDE the builder, never a view value,
-   ;; so SwiftUI keeps a static type and no AnyView appears.
+  [:hstack {:on-tap [:task/toggled {:id id}]
+            :modifiers [[:fill-max-width]
+                        [:padding {:h 16 :v 8}]]}
+   ;; lowers to a literal if/else INSIDE the builder — no AnyView is reachable
    (if done
-     [:icon {:name :check-circle-fill :tint :green}]
-     [:icon {:name :circle :tint :secondary}])
-   [:spacer {:width 4}]
-   [:text title {:modifiers [[:weight 1]]}]])         ; :weight is scope-only —
-                                                      ; legal in :hstack, an
-                                                      ; ERROR elsewhere
+     [:icon {:name :check-circle-fill}]
+     [:icon {:name :circle}])
+   [:spacer]
+   [:text {:value title :modifiers [[:weight 1]]}]])
 
 (defui draft-form
   {:props {:draft :string}}
   [:hstack {:modifiers [[:fill-max-width] [:padding 16]]}
-   ;; Two-way binding: declared as a value + an event, never a mutable ref.
-   ;; The emitter synthesizes SwiftUI's Binding and Compose's onValueChange.
+   ;; two-way binding declared as value + event, never a mutable reference
    [:text-field {:value draft
-                 :on-change [:draft/changed]          ; text passed implicitly
+                 :on-change [:draft/changed]
                  :placeholder "New task"
                  :modifiers [[:weight 1]]}]
    [:button {:on-tap [:draft/submitted]
@@ -68,25 +57,7 @@
   {:props {:tasks [:vec-of :task], :draft :string}}
   [:screen {:title "Tasks"}
    [:list
-    ;; `for` lowers to ForEach(id:) / items(key=). The key is MANDATORY —
-    ;; omitting it is a compile error, not a silent fallback to position.
+    ;; the key is MANDATORY — keyless lists are ungrammatical, not merely
+    ;; discouraged, because Compose would fall back to position
     (for [t tasks]
-      ^{:key (:id t)} [task-row t])
-    ^{:key "draft"} [draft-form {:draft draft}]]])
-
-;; ---------------------------------------------------------------------------
-;; defservice — an in-process, resumable, SHORT work unit. Deliberately not a
-;; daemon: iOS suspends apps to zero CPU (BGAppRefresh ~30s, BGProcessing only
-;; while idle+charging), so anything continuous would be Android-only.
-;;
-;; :every is a HINT, not a guarantee. The platform decides. Android floors
-;; WorkManager at 15 min; iOS is opportunistic.
-;; ---------------------------------------------------------------------------
-
-(defservice sync-tasks
-  {:trigger {:every [15 :minutes]}
-   :budget  [20 :seconds]        ; must fit the smaller platform budget
-   :resumable? true}             ; may be cancelled mid-run and re-entered
-  [db]
-  ;; returns events to dispatch — never touches the UI directly
-  [[:tasks/merged {:remote (ui/fetch-json "https://api.example.com/tasks")}]])
+      ^{:key (:id t)} [task-row t])]])
