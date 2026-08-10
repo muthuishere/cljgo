@@ -101,7 +101,7 @@ One data point is an anecdote; state the growth (linear / superlinear / flat).
 | # | Measurement | Reported as |
 |---|---|---|
 | 1 | Emit cost per backend, all four sizes | ns/op, **B/op, allocs/op** — allocation is not optional; state growth |
-| 2 | **`AnyView` count in emitted Swift** | An integer. **This is the headline number.** |
+| 2 | **`AnyView` count in emitted Swift** | An integer. **This is the headline number.** Count *usage*, not textual occurrences — a naive `grep -c AnyView` scores comments and reports a false failure (hit while building the control, 2026-08-10). |
 | 3 | Lint/compile acceptance | `swiftlint` + `ktlint` clean; compiles under **Swift 6 strict concurrency**; Compose stability lint clean |
 | 4 | Recomposition / redraw | Scroll the 10k list: frame times + skipped-frame count, vs hand-written control |
 | 5 | Binary size + cold start | vs an equivalent hand-written app (control), and vs the known **7.1 MB** Go AOT floor |
