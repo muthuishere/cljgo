@@ -71,6 +71,37 @@ flat across a 1000× input change means you are measuring something else.**
 And it **says no**: 7 distinct rejections with real line numbers; nothing is
 emitted when validation fails.
 
+## Measured — s81 (emit cost)
+
+Apple M5 Pro, go1.26.3, medians of 5 at four sizes. Node counts are the actual
+trees built, not nominal targets.
+
+| leg | 16 nodes | 59 | 216 | 853 | growth |
+|---|---|---|---|---|---|
+| `Analyze` (read + validate) | 0.09 ms | 0.30 | 1.05 | **4.61** | 53.3× nodes → **49.9×** |
+| `EmitSwift` | 0.007 ms | 0.027 | 0.096 | **0.380** | → **52.7×** |
+| `EmitKotlin` | 0.007 ms | 0.022 | 0.081 | **0.341** | → **47.7×** |
+| **end-to-end** | 0.11 ms | 0.35 | 1.30 | **5.66** | → **52.7×** |
+
+End-to-end allocation is **7.42 MB / 156 allocs per node** at 853, and B/node
+**falls** across the range (10,952 → 8,696).
+
+- **Everything is linear** — 53.3× the nodes costs 47.7–52.7× the time on every
+  leg. The simple design (walk the tree, print it twice) is still affordable at
+  100×; nothing here licenses adding a layer.
+- **Parsing is ~81% of the cost; both printers together are ~13%.** That is an
+  architectural statement, not a performance one: the front half is shared, so
+  **a third backend costs ~6% more end-to-end**. Emit cost is not an argument
+  for or against another platform.
+- **The absolute numbers retire the emit-latency question.** 853 nodes is a
+  large app's *whole* UI; both platforms regenerate in **5.7 ms** while
+  `swiftc`/`gradle` take seconds. This answers open question 3 (live-REPL UI
+  trade): the emitter contributes ~0.006 s, so the trade is bounded entirely by
+  the platform toolchains.
+- **Excluded, and it is the headline:** emitter only, in memory. No file I/O,
+  no `swiftc`, no `gradle` — which dominate by three orders of magnitude. A
+  **floor on regeneration latency, never a budget for it.**
+
 ## Toolchain (verified on this machine)
 
 | | Status |
@@ -96,9 +127,8 @@ Step 7 `clean`s first; a gate that can pass on stale data is not a gate.
 
 ## Not claimed
 
-- **No performance measured for the emitter.** No emit cost, no allocation, no
-  frame timing. s81 ran 3 views, not the planned 10/50/200/800 sizes — nothing
-  says anything about growth yet.
+- **No frame timing, and no runtime cost of the emitted code.** Emit cost is
+  now measured (below); what the emitted UI costs *on a device* is not.
 - **No device numbers anywhere.** s82 is host-only; Boehm is linked on host
   only. Running it on-device is the remaining unknown of consequence.
 - **Skippability is measured, but recomposition is not.** All 3 emitted
@@ -112,15 +142,14 @@ Step 7 `clean`s first; a gate that can pass on stale data is not a gate.
 
 ## Next, in order
 
-1. **Scale s81 to 10/50/200/800 nodes**; report emit cost in ns/op **and B/op**.
-2. **Build the DSL surface** in `SPEC.md` order — `defstyle` + classes, then
+1. **Build the DSL surface** in `SPEC.md` order — `defstyle` + classes, then
    `deftheme`, then `defapp`/`defscreen` chrome, then responsive. All are
    **surface changes**: they desugar into the existing `Mod` list before
-   anything else runs, so the six passing assertions keep passing.
-3. **Wire emitted Swift into `build-sim.sh`** so generated UI is seen running,
+   anything else runs, so the seven passing assertions keep passing.
+2. **Wire emitted Swift into `build-sim.sh`** so generated UI is seen running,
    not only compiling.
-4. **Link Boehm on-device** and re-measure GC pause + RSS.
-5. Then **ADR 0123**.
+3. **Link Boehm on-device** and re-measure GC pause + RSS.
+4. Then **ADR 0123**.
 
 ## Open — owner only
 
@@ -151,7 +180,7 @@ spikes/s81-swift-compose-emit/
   RESULTS.md     what it measured
   verify.sh      the gate — seven assertions
   dsl/           DSL sources
-  emitter/       Go: reader → validate → two printers
+  emitter/       Go: reader → validate → two printers (+ bench_test.go)
   emitted/       generated Views.swift / Views.kt
   control/       hand-written SwiftUI + Compose (also s83 arms 3 and 4)
 

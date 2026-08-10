@@ -2,7 +2,8 @@
 
 **Measured 2026-08-10**, macOS arm64. Swift 6.3.3 / iOS SDK 26.5, AGP 9.3.1 /
 Kotlin 2.4.0 / compose-bom 2025.09.00 / compileSdk 36 on JDK 17.
-Reproduce: `./verify.sh` (seven assertions, all must pass).
+Reproduce: `./verify.sh` (seven assertions, all must pass) and
+`cd emitter && go test -bench . -benchmem` (the scaling table).
 
 **Verdict: emission works and the output is first-class to both toolchains.**
 One Clojure source produces SwiftUI that compiles under Swift 6 strict
@@ -165,14 +166,88 @@ The report also caught a real emitter defect for free: `unused stable draft`
 an over-wide signature, which is exactly what causes needless recomposition
 once the parent starts changing that value. Left unfixed; logged here.
 
+## Measured — emit cost and how it grows
+
+**Apple M5 Pro, go1.26.3 darwin/arm64.** `go test -bench . -benchmem -benchtime
+300x -count 5` in `emitter/`; medians of 5. Four sizes, because one data point
+is an anecdote. Node counts are the **actual** trees the generator built, not
+the nominal targets — a size label that does not match the tree is how a
+scaling table quietly becomes a false claim.
+
+The generated programs use the same constructs `tasks.cljg` does (declared
+props, value-position `if`, an event with a payload, ordered modifiers, a
+scoped `:weight`, a keyed `for`, a typed component call), and
+`TestGenDSLIsValid` asserts they pass validation at every size — benchmarking
+the error path would have produced cheerfully meaningless numbers.
+
+| leg | 16 nodes | 59 | 216 | 853 | ns/node | growth |
+|---|---|---|---|---|---|---|
+| `Analyze` (read + validate) | 0.092 ms | 0.295 | 1.050 | **4.609** | ~5,000 | 53.3× nodes → **49.9×** |
+| `EmitSwift` | 0.007 ms | 0.027 | 0.096 | **0.380** | ~446 | 53.3× → **52.7×** |
+| `EmitKotlin` | 0.007 ms | 0.022 | 0.081 | **0.341** | ~400 | 53.3× → **47.7×** |
+| **end-to-end** | 0.107 ms | 0.354 | 1.299 | **5.664** | ~6,300 | 53.3× → **52.7×** |
+
+| leg | B/op @853 | B/node | allocs/node |
+|---|---|---|---|
+| `Analyze` | 6.13 MB | 7,182 | 125.5 |
+| `EmitSwift` | 0.59 MB | 696 | 16.3 |
+| `EmitKotlin` | 0.66 MB | 769 | 14.6 |
+| **end-to-end** | **7.42 MB** | 8,696 | 156.4 |
+
+### 1. Everything is linear. That is the result.
+
+53.3× the nodes costs 47.7–52.7× the time on every leg, and **B/node is flat or
+mildly falling** across the range (Analyze 9,242 → 7,182; end-to-end 10,952 →
+8,696). Nothing here grows superlinearly, so the simple design — walk the tree,
+print it twice — is still affordable at 100×. Per spike doctrine that is a
+finding in its own right, and it is the one that licenses keeping the design
+simple rather than adding a layer.
+
+### 2. Parsing is ~81% of the cost; both printers together are ~13%.
+
+At 853 nodes: `Analyze` 4.61 ms, `EmitSwift` + `EmitKotlin` 0.72 ms combined
+(composing them costs a further ~6%, which is why end-to-end is measured as one
+path rather than summed from the legs).
+
+That ratio is an **architectural** statement, not a performance one: the front
+half is shared and the back half is per-target, so **a third backend costs
+about 6% more end-to-end** (the Kotlin printer is 6.0% of the total). Whatever
+the argument for or against another platform turns out to be, emit cost is not
+it. It also says where the only optimisation worth having would live — the
+reader is 125 allocs/node against the printers' ~15 — and equally that
+**nothing should be done about it yet**, since the absolute numbers make the
+question moot (below).
+
+### 3. The absolute numbers retire the emit-latency question entirely.
+
+853 nodes is a large application's *whole* UI, not a screen (a screen is tens).
+Regenerating **both** platforms' source for it takes **5.7 ms**. `swiftc` and
+`gradle` take seconds.
+
+This lands directly on open question 3, the live-REPL UI trade (~1–3 s iOS,
+~2–10 s Android, Kotlin's ~1.7 s a hard floor): **the emitter contributes
+~0.006 s of that.** The trade is bounded entirely by the platform toolchains,
+and no amount of emitter work moves it. The question is real; the emitter is
+not a term in it.
+
+### Excluded from these timings — and the exclusion is the headline
+
+These measure the emitter **only**: read → validate → both printers, all in
+memory. They exclude file I/O, and they exclude `swiftc` and `gradle`, which
+dominate the real pipeline by three orders of magnitude. They are therefore a
+**floor on regeneration latency, never a budget for it.** Quoting 5.7 ms as
+"the cost of regenerating a mobile UI" would be a false claim.
+
+This is compile-time cost only; see *Excludes* below for what the spike as a
+whole still does not know. The benchmark is deliberately **not** wired
+into `verify.sh`: timings are machine-dependent and would make the gate flaky,
+which is exactly the trade the main repo already makes for the Windows CI leg.
+
 ## Excludes — name them or the numbers become false claims
 
-- **No performance measured here.** No emit-cost timings, no allocation, no
-  frame timing. s81 as planned includes those; this run establishes
-  *correctness and toolchain acceptance* first, because benchmarking wrong
-  output is worthless.
-- 3 views / ~15 nodes. The planned 10/50/200/800-node sizes are **not** run
-  yet, so nothing here says anything about growth.
+- **No frame timing, and no runtime cost of the emitted code.** Emit cost is
+  measured (above); what the emitted UI costs *on a device* is not, and is the
+  remaining unknown of consequence.
 - No C core: props are supplied by the hand-written control `Store`. The FFI
   boundary does not exist yet.
 - Compose skippability is now measured (assertion 7), but **skippability is
@@ -182,7 +257,5 @@ once the parent starts changing that value. Left unfixed; logged here.
 
 ## Next
 
-1. Scale the DSL to 10 / 50 / 200 / 800 nodes and measure emit cost in
-   **ns/op and B/op**, per spike doctrine.
-2. Wire `emitted/Views.swift` into the runnable simulator app (`build-sim.sh`)
+1. Wire `emitted/Views.swift` into the runnable simulator app (`build-sim.sh`)
    so the generated UI is seen running, not only compiling.
