@@ -14,9 +14,30 @@ Owner call (2026-08-10), after research:
   has no foreign-tree API and Compose's memoization lives in its compiler
   plugin. Emission is also the only shape the zero-cost comptime mandate
   allows.
-- **The services/runtime core is C++20 behind a flat `extern "C"` façade** —
-  RAII so the compiler writes every `inc_ref`/`dec_ref`; a C ABI so Swift and
-  Kotlin never see C++.
+- **The services/runtime core is C** (owner call, 2026-08-10; supersedes an
+  earlier C++20-behind-`extern "C"` recommendation). Rationale accepted: the
+  standard argument against C here — manual refcounting leaks — is a *human*
+  failure mode, and this code is **machine-generated**; an emitter inserts
+  `dec_ref` on every path it constructs, so the risk moves to "the emitter has
+  a bug", which is testable once and fixed once for all output. C also drops
+  the C++ runtime/stdlib (binary size, one less packaging concern on both
+  platforms) and gives unmangled symbols for Swift's direct C interop and JNI.
+
+  **Where the leaks will actually be: the hand-written runtime core**, not the
+  generated code. That code needs a written ownership convention (borrowed vs
+  owned, who releases) decided once, not improvised per function.
+
+  Rejected, with reasons: **Zig** — measured on this machine, `zig cc` cannot
+  provide libc for `aarch64-linux-android` (bionic unsupported until post-1.0)
+  and the 16 KB page hazard in its stdlib ships green. **Rust** — owner
+  rejected; its real draw was UniFFI's idiomatic Swift+Kotlin binding
+  generation, whose value scales with boundary size, and this boundary is
+  deliberately tiny (`dispatch` in, state out). **Nim** — the one genuinely
+  interesting alternative: its ORC memory model is refcounting *plus a cycle
+  collector*, which is exactly issue #3 below, and it compiles to C. Rejected
+  for now on moving-part count (cljgo → Nim → C → clang is a third compiler in
+  the chain). **Revisit Nim if a spike measures cycles to be a real, expensive
+  leak.**
 
 This spike measures **only the UI emission half**. The core is out of scope
 and is stubbed (see *Excludes*). The two halves were deliberately separated so
@@ -70,7 +91,7 @@ Unidirectional loop:
 Clojure DSL ──emit──► SwiftUI views ──dispatch(event)──┐
             ──emit──► Compose composables ─────────────┤
                                                        ▼
-                            C++ core: handlers + app state (Clojure)
+                            C core: handlers + app state (Clojure)
                                                        │
                         @Observable Store / StateFlow ◄─┘
 ```
@@ -119,7 +140,7 @@ recomposes, and that would be invisible to 1–3.
 
 ## Excludes — name them, or the numbers become false claims
 
-- **The C++ runtime.** Not built. Logic is stubbed as native — so these
+- **The C runtime.** Not built. Logic is stubbed as native — so these
   numbers are the UI emitter's cost alone, a **floor**, not the app's cost.
 - Networking, persistence, animation, gestures beyond tap.
 - Device-farm breadth: one iOS device + one Android device, named in RESULTS.
@@ -235,7 +256,7 @@ admission, and it is what makes a closed vocabulary honest.
 2. Close the spike.
 3. **ADR 0123** — reserved for the emitted-UI decision. It must decide:
    whether `cljg.runtime.swift` / `cljg.runtime.kotlin` are emitter backends
-   rather than runtime ports (they are, in this architecture — one shared C++
+   rather than runtime ports (they are, in this architecture — one shared C
    runtime, not two); whether the UI backend lives outside `pkg/emit` as a
    separate printer; and whether `cljgo eject` is one-way.
 4. `/opsx:propose` → spec deltas → apply.
