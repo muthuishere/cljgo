@@ -126,7 +126,7 @@ One data point is an anecdote; state the growth (linear / superlinear / flat).
 | 3 | Lint/compile acceptance | `swiftlint` + `ktlint` clean; compiles under **Swift 6 strict concurrency**; Compose stability lint clean |
 | 4 | Recomposition / redraw | Scroll the 10k list: frame times + skipped-frame count, vs hand-written control |
 | 5 | Binary size + cold start | vs an equivalent hand-written app (control), and vs the known **7.1 MB** Go AOT floor |
-| 6 | **The eject test** | Delete cljgo; hand-edit one screen in Xcode and Android Studio; ship to a device. **Timed.** |
+| 6 | ~~The eject test~~ | **Withdrawn** — there is no ejection (owner, 2026-08-10). See *Fail conditions*. |
 | 7 | **Dispatch cost across the boundary** | ns and **B/op, allocs/op** per event at **1 / 60 / 600 / 6000 events per second** — tap, per-keystroke `TextField`, and 60 fps scroll. Both platforms. State where it stops being free. |
 
 Measurement 7 is the one that decides the DSL's handler form. A tap is free at
@@ -153,16 +153,24 @@ recomposes, and that would be invisible to 1–3.
 2. Swift 6 strict-concurrency errors the DSL cannot express away.
 3. **Superlinear** emit cost in node count.
 4. The 10k list drops frames the hand-written control does not.
-5. An experienced iOS developer, shown generated vs hand-written side by side,
-   picks the generated one as *"wouldn't ship this."*
-6. **Per-keystroke or 60 fps dispatch cannot hold frame budget on either
+5. **Per-keystroke or 60 fps dispatch cannot hold frame budget on either
    platform even with a native-local state escape hatch.** That would mean the
    handlers-as-data contract cannot express real input, and the DSL design
    collapses back to emitting closures — which is the unaffordable fork.
 
-Condition 5 is not softer than the others. The entire narrative is *"cljgo
-writes the Swift and the Kotlin — and then it's yours"*; source a native dev
-rejects makes that claim false regardless of the timings.
+**Withdrawn (owner, 2026-08-10): the "an iOS dev would not ship this" condition
+and the eject test (was measurement 6).** There is **no ejection**. The
+generated Swift and Kotlin are build artifacts, not a deliverable, and nobody
+maintains them by hand. Generated code must be **correct and fast, not
+readable**.
+
+Note carefully which constraints survive that, and *why they changed
+justification*:
+
+- **Zero `AnyView` still stands** — on mechanics, not aesthetics. SwiftUI
+  diffs on static view type, so an erased subtree redraws wholesale.
+- **The stable signature set still stands** — it is what keeps Xcode Previews
+  and Live Edit on their body-patch fast paths. Hot reload, not readability.
 
 ## Design rules the prototype must honour
 
@@ -238,6 +246,54 @@ never stops running."* Never "REPL-driven SwiftUI."
 study measures it. What is citable is that re-frame's `reg-event-db` is
 idempotent-by-key explicitly to enable hot-reloading, and Elm replays event
 history through a new `update`. It is a design bet, not a measurement.
+
+## No ejection — what the architecture is FOR (owner, 2026-08-10)
+
+Everything is built **inside** cljgo. The generated Swift and Kotlin are build
+artifacts. They exist for exactly one reason: **SwiftUI and Jetpack Compose are
+the only way to reach each platform's real declarative UI**, and you cannot
+drive either from a foreign runtime. C carries everything else, because it is
+fast.
+
+Consequences, all simplifying:
+
+- Generated code is **correct and fast, not readable**. No idiomatic-output
+  bar, no human-maintainer bar.
+- `cljg.runtime.mobile.swift` / `.kotlin` are **façades over the C ABI,
+  permanently** — a few hundred lines each, not runtimes. The sole argument for
+  real per-language runtimes was ejection purity; with no ejection it is gone,
+  and with it the conformance-leg explosion (5 implementations that must
+  agree). **One runtime, in C.**
+- The widget vocabulary does **not** need to chase SwiftUI/Compose parity — a
+  race Skip is still losing after years of funded work.
+
+### Importing native libraries is now first-class, not an escape hatch
+
+The owner wants to **import libraries from Swift, C and Kotlin**. The mechanism
+already in this plan under the name "native-view escape hatch" is promoted to
+the **primary extension point**:
+
+| Import | Path |
+|---|---|
+| **C** libraries | Direct — the core is C (cf. `require-go` today) |
+| **Kotlin / Compose** libraries | Emitted Compose calls into AndroidX and third-party composables |
+| **Swift / SwiftUI** libraries | Emitted SwiftUI calls into Apple frameworks and packages |
+
+That is what makes a **closed ~25-widget vocabulary viable rather than
+limiting**: the vocabulary covers the common case; everything else is an
+imported native component registered as a DSL tag.
+
+### The narrative, restated
+
+> **Real SwiftUI on iOS, real Jetpack Compose on Android, from one Clojure
+> codebase, over a C-speed core.**
+
+Everyone else compromises exactly there: Flutter and ClojureDart draw on a
+Skia canvas; React Native reaches native widgets but only UIKit and
+`android.view.View`, behind a JS bridge; Compose Multiplatform ships Compose to
+iOS via Skia, so iOS is not native either. **Nobody emits to both platforms'
+actual declarative UI frameworks.** Unlike "the code is yours", this claim
+cannot be falsified by someone opening the generated file.
 
 ## v1 widget vocabulary — closed, ~25 forms
 
